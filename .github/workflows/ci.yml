@@ -1,0 +1,152 @@
+# CI/CD Pipeline: Git → Build → Test → Static Analysis → Quality Gate → Deploy
+name: CI/CD — Кітапхана жүйесі
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+env:
+  PYTHON_VERSION: "3.12"
+  COVERAGE_MIN: 80          # Quality Gate: ең төменгі coverage, %
+
+jobs:
+  # ---------- 1. BUILD ----------
+  build:
+    name: 1. Build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+      - name: Тәуелділіктерді орнату
+        run: pip install -r requirements.txt
+      - name: Синтаксисті компиляциялау
+        run: python -m compileall -q library
+      - name: Пакетті импорттау
+        run: python -c "import library.api; print('Build OK, version', library.__version__)"
+
+  # ---------- 2. TEST ----------
+  test:
+    name: 2. Test
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Unit және API тестілер + coverage
+        run: |
+          mkdir -p reports
+          pytest -v --junitxml=reports/junit.xml \
+                 --cov=library --cov-report=xml:reports/coverage.xml \
+                 --cov-report=html:reports/htmlcov --cov-report=term
+      - name: Test Report (Artifact)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-reports
+          path: reports/
+          retention-days: 14
+
+  # ---------- 3. STATIC ANALYSIS ----------
+  analysis:
+    name: 3. Static Analysis
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Ruff (код стилі және қателер)
+        run: |
+          mkdir -p reports
+          ruff check . --output-format=github
+          ruff check . --output-format=json > reports/ruff.json
+      - name: Bandit (қауіпсіздік)
+        run: bandit -r library -f json -o reports/bandit.json
+      - name: Analysis Report (Artifact)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: analysis-reports
+          path: reports/
+
+  # ---------- 4. QUALITY GATE ----------
+  quality-gate:
+    name: 4. Quality Gate
+    needs: [test, analysis]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: test-reports
+          path: reports
+      - uses: actions/download-artifact@v4
+        with:
+          name: analysis-reports
+          path: reports
+      - name: Quality Gate шарттарын тексеру
+        run: python ci/quality_gate.py --min-coverage ${{ env.COVERAGE_MIN }} --reports reports
+
+  # ---------- 5. DEPLOY ----------
+  deploy:
+    name: 5. Deploy (staging)
+    needs: quality-gate
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    environment: staging
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Пакетті жинау (wheel)
+        run: pip install build && python -m build --wheel
+      - name: Release Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: library-release
+          path: dist/*.whl
+      - name: Staging-ке жариялау (симуляция)
+        run: echo "Deploy OK — $(ls dist) staging серверіне жіберілді" >> $GITHUB_STEP_SUMMARY
+
+  # ---------- NOTIFICATION ----------
+  notify:
+    name: Notification
+    needs: [build, test, analysis, quality-gate, deploy]
+    if: always()
+    runs-on: ubuntu-latest
+    env:
+      TG_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+      TG_CHAT: ${{ secrets.TELEGRAM_CHAT_ID }}
+      COMMIT_MSG: ${{ github.event.head_commit.message }}
+      RUN_STATUS: ${{ contains(needs.*.result, 'failure') && 'FAILED' || 'SUCCESS' }}
+    steps:
+      - name: Pipeline қорытындысы
+        run: |
+          echo "## Pipeline нәтижесі" >> $GITHUB_STEP_SUMMARY
+          echo "| Кезең | Нәтиже |" >> $GITHUB_STEP_SUMMARY
+          echo "|---|---|" >> $GITHUB_STEP_SUMMARY
+          echo "| Build | ${{ needs.build.result }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Test | ${{ needs.test.result }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Static Analysis | ${{ needs.analysis.result }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Quality Gate | ${{ needs['quality-gate'].result }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Deploy | ${{ needs.deploy.result }} |" >> $GITHUB_STEP_SUMMARY
+      - name: Telegram хабарлама (егер secrets орнатылса)
+        if: env.TG_TOKEN != ''
+        run: |
+          curl -s "https://api.telegram.org/bot${TG_TOKEN}/sendMessage" \
+            -d chat_id="${TG_CHAT}" \
+            --data-urlencode text="Кітапхана жүйесі CI: ${RUN_STATUS} — ${COMMIT_MSG}"
