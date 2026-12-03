@@ -1,4 +1,5 @@
 """Кітапхана жүйесінің бизнес-логикасы (unit тестілерге арналған таза Python)."""
+import os
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 
@@ -75,7 +76,7 @@ class Library:
 
 
 def calc_fine(due: date, today: date) -> int:
-    return (today - due).days * FINE_PER_DAY  # ӘДЕЙІ ҚАТЕ: max(0, ...) алынып тасталды
+    return max(0, (today - due).days) * FINE_PER_DAY
 
 
 DEMO_BOOKS = [
