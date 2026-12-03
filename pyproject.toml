@@ -13,6 +13,7 @@ packages = ["library"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]
 addopts = "-p no:cacheprovider"
 
 [tool.coverage.run]
