@@ -75,7 +75,7 @@ class Library:
 
 
 def calc_fine(due: date, today: date) -> int:
-    return max(0, (today - due).days) * FINE_PER_DAY
+    return (today - due).days * FINE_PER_DAY  # ӘДЕЙІ ҚАТЕ: max(0, ...) алынып тасталды
 
 
 DEMO_BOOKS = [
