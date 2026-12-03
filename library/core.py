@@ -1,5 +1,4 @@
 """Кітапхана жүйесінің бизнес-логикасы (unit тестілерге арналған таза Python)."""
-import os
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 
